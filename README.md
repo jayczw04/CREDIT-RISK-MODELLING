@@ -1,129 +1,82 @@
-# Credit Risk Modelling: Probability of Default (PD) Scorecard
+# Credit Risk PD Scorecard
 
-Predicting the probability that a consumer loan defaults, using LendingClub loan data (2007–2018).
-Built the way a bank risk team would: an interpretable **WoE logistic-regression scorecard** (champion)
-benchmarked against a **LightGBM** model (challenger), validated **out-of-time**, and turned into a
-**credit cut-off strategy**.
+A probability of default (PD) model on LendingClub loans. I compared a logistic regression scorecard with a gradient-boosted tree model, and looked at how different approval cut-offs affect defaults.
 
-> 🚧 Work in progress. Sections marked *TBD* will be filled in as the project develops.
+## Results
 
----
+Tested on loans issued July–December 2015, after the training period.
 
-## 1. Business problem
-A lender needs to decide **who to approve** and **how much risk** each loan carries.
-This project estimates each applicant's **Probability of Default (PD)** at the point of application,
-converts it into a credit score, and recommends an approval cut-off that balances
-**approval rate** against **bad rate**.
-
-Extension: **Expected Loss = PD × LGD × EAD** (Basel / IFRS 9 framing).
-
-## 2. Data
-- **Source:** [LendingClub loan data on Kaggle](https://www.kaggle.com/datasets/wordsforthewise/lending-club): `accepted_2007_to_2018Q4.csv.gz` (~2.2M loans × ~150 features)
-- **Sample:** a 3% random sample (seed 42, ~68k loans) created with `src/make_sample.py`, to keep development fast
-- Data is **not included** in this repo (size + licensing). Download it and place it in `data/`.
-
-**Target definition**
-| `loan_status` | Target |
-|---|---|
-| Charged Off, Default | 1 (bad) |
-| Fully Paid | 0 (good) |
-| Current, Late, In Grace Period | Excluded (outcome unknown) |
-| "Does not meet the credit policy" | Excluded (approved under older underwriting rules) |
-
-**Modelling population**
-| Filter | Reason |
-|---|---|
-| Individual applications only | Joint applications started in late 2015, with too few matured loans to model |
-| 36-month loans only | Most 60-month loans issued from 2014 had not matured by the data cut-off |
-| Issued 2007–2015 | Later vintages are mostly still running (right-censoring) |
-
-➡️ **18,557 loans, 13.9% default rate**
-
-## 3. Approach
-1. **Leakage control:** removed 38 post-origination variables (payments received, recoveries,
-   last FICO pull, hardship/settlement fields). Only information available at application is used.
-2. **Data cleaning:** dropped IDs, free text and columns that are >90% empty or constant;
-   converted dates, `term` and `emp_length` to numbers.
-3. **Fairness:** excluded `zip_code` because location can act as a proxy for protected
-   characteristics under US fair-lending law (ECOA).
-4. **EDA:** default rates by grade, FICO band and other key variables.
-5. **Feature engineering:** credit history length, payment-to-income, DTI including the new loan, etc.
-6. **Out-of-time split:** train on Jan 2013 – Jun 2015 (11,521 loans), test on Jul – Dec 2015 (4,876 loans).
-7. **Champion model:** WoE binning (monotonic, ≥5% of loans per bin) → IV filter (≥ 0.02) →
-   correlation filter (> 0.7) → logistic regression with sign checks → **14-variable scorecard**.
-8. **Challenger model:** LightGBM, explained with SHAP.
-9. **Scorecard scaling:** PD → points (600 points = 50:1 odds, PDO = 20).
-10. **Strategy:** approval rate vs bad rate trade-off and recommended cut-off.
-
-## 4. Key findings (EDA)
-![Default rate by grade](reports/figures/default_by_grade_and_fico.png)
-
-- Default rates rise steadily from grade A (5.4%) to G (64.7%, but based on only 17 loans).
-- Borrowers with FICO 660–679 defaulted at 18.4%, about **4.6×** the rate of those with FICO 750+ (4.0%).
-- A single variable like FICO separates default rates by 4.6×, but multi-factor models achieve 12× separation. The scorecard leverages multiple variables simultaneously to match or beat this higher standard of risk differentiation.
-- LendingClub's `dti` excludes the requested loan, so I engineered a post-loan DTI (`dti_incl_loan`).
-  It raised the variable's Information Value from 0.063 to 0.111.
-
-## 5. Results (out-of-time test set, Jul – Dec 2015)
 | Model | AUC | Gini | KS |
-|---|---|---|---|
-| **WoE Logistic Scorecard** | 0.675 | **0.350** | 0.258 |
-| LendingClub sub_grade (benchmark) | 0.691 | 0.382 | 0.311 |
-| FICO only (baseline) | 0.617 | 0.234 | 0.174 |
-| LightGBM (challenger) | TBD | TBD | TBD |
+|---|---:|---:|---:|
+| **Logistic scorecard** | **0.675** | **0.350** | **0.258** |
+| Gradient-boosted trees | 0.679 | 0.358 | 0.268 |
+| LendingClub sub_grade | 0.691 | 0.382 | 0.311 |
+| FICO only | 0.617 | 0.234 | 0.174 |
 
 ![ROC on test set](reports/figures/roc_test.png)
 
-- **Stable:** train Gini 0.353 → test Gini 0.350, so no overfitting.
-- **1.5× better than FICO alone.**
-- **Below LendingClub's grade**, which was built on millions of loans plus proprietary data;
-  this scorecard was trained on 11.5k loans (a 3% sample).
+The scorecard held up on new data (Gini 0.353 train, 0.350 test; PSI 0.006). Gradient boosting was slightly better on test but overfit (train Gini 0.60), so I kept the scorecard since it's easier to explain. LendingClub's own grade was still the best, likely because it uses far more data and underwriting information than my ~11,500 training loans.
 
-## 6. Business impact *(TBD)*
-*e.g. "At a cut-off of X points, the bad rate falls from A% to B% while keeping a C% approval rate."*
+## Approval cut-off
 
-## 7. Project structure
+I ranked test borrowers by predicted risk and compared approving different shares of them.
+
+| Approval rate | Default rate (approved) | Defaulters declined | Losses vs approving all |
+|---|---:|---:|---:|
+| 100% | 14.6% | 0% | 100% |
+| 90% | 13.2% | 19% | 82% |
+| **80%** | **11.8%** | **35%** | **65%** |
+| 70% | 10.5% | 50% | 53% |
+| 50% | 8.3% | 71% | 32% |
+
+At 80% approval, the default rate drops from 14.6% to 11.8% and losses fall by 35%. Lower approval cuts losses further but turns away more borrowers. A real cut-off would also need interest income, funding costs and recoveries, which I didn't include.
+
+## Data
+
+[LendingClub dataset on Kaggle](https://www.kaggle.com/datasets/wordsforthewise/lending-club), 3% random sample (`src/make_sample.py`). Data not included in the repo.
+
+Individual, 36-month loans issued 2007–2015: **18,557 loans, 13.9% default rate**.
+- Default = Charged Off or Default
+- Non-default = Fully Paid
+- Loans still running were excluded
+
+## How I built it
+
+1. Removed 38 columns recorded after lending (payments, recoveries, updated FICO, hardship, settlement)
+2. Removed `zip_code` and `addr_state` to avoid location proxies
+3. Added credit history length, payment-to-income, and `dti_incl_loan` (DTI including the new loan, IV 0.063 → 0.111)
+4. Trained on Jan 2013–Jun 2015, tested on Jul–Dec 2015
+5. WoE binning, kept IV ≥ 0.02, dropped correlations above 0.7, fitted logistic regression on 14 variables
+6. Scaled to points: 600 = 50:1 odds, +20 points doubles the odds
+
+## Exploratory analysis
+
+![Default rate by grade and FICO](reports/figures/default_by_grade_and_fico.png)
+
+Default rates rise from 5.4% (Grade A) to 64.7% (Grade G). FICO 660–679 borrowers default about 4.6× more than FICO 750+.
+
+## Limitations
+
+- 3% sample only
+- Individual 36-month loans only
+- Slightly under-predicts defaults in the riskiest deciles
+- Cut-off ignores interest income and recoveries
+- Funded loans only; rejected applicants unknown
+
+## Repository
+
+```text
+notebooks/        01_explore → 05_sprint_c
+src/              clean, features, eda, woe, scorecard, evaluate, challenger, strategy
+reports/figures/  charts
 ```
-credit-risk-modelling/
-├── data/                   # not tracked: raw data & sample
-├── notebooks/
-│   ├── 01_explore.ipynb    # first look at the data
-│   └── 02_eda.ipynb        # default rates by variable
-│   ├── 03_sprint_a.ipynb   # features, out-of-time split, EDA
-│   └── 04_sprint_b.ipynb   # WoE/IV, scorecard, evaluation
-├── src/
-│   ├── make_sample.py      # creates the 3% random sample
-│   ├── clean.py            # leakage removal, cleaning, target definition
-│   ├── features.py         # engineered features + time split
-│   ├── eda.py              # default-rate tables and charts
-│   ├── woe.py              # WoE binning + IV
-│   ├── scorecard.py        # feature selection, logistic regression, score scaling
-│   └── evaluate.py         # AUC / Gini / KS, ROC, calibration
-├── reports/figures/        # charts used in this README
-├── requirements.txt
-└── README.md
-```
 
-## 8. How to run
 ```bash
 git clone https://github.com/jayczw04/credit-risk-modelling.git
 cd credit-risk-modelling
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-# download accepted_2007_to_2018Q4.csv.gz into data/
-python src/make_sample.py
+python src/make_sample.py  
 ```
 
-## 9. Limitations & next steps
-- **Sample-based:** built on a 3% sample. Final results should be confirmed on the full dataset.
-- **Scope:** individual, 36-month loans only. Joint and 60-month loans would need their own models.
-- **Selection bias:** the model only sees approved applicants. Reject inference using
-  `rejected_2007_to_2018Q4.csv.gz` is a possible extension.
-- Add **LGD** and **EAD** models to estimate Expected Loss.
-- Monitor stability over time with **PSI**.
-- **Calibration:** PDs are slightly under-predicted in higher-risk deciles, partly because default rates rose over time
-  (14.0% in train → 14.6% in test). Recalibration would be needed before use.
-- **Next step:** retrain on a larger sample (30% or full data) to close the gap with LendingClub's grade.
-
-## Author
-**Jay**: aspiring Risk Analyst · [LinkedIn](https://www.linkedin.com/in/jaychong04)
+**Jay** · [LinkedIn](https://www.linkedin.com/in/jaychong04)

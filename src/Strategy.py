@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 
 
-## approval rate vs bad rate at different cut-offs (higher score = safer, approve from the top)
+## approval rate vs bad rate at different cut-offs 
 def cutoff_table(score, y, loan_amnt, approval_rates=(0.5, 0.6, 0.7, 0.8, 0.9, 1.0)):
     df = pd.DataFrame({"score": np.asarray(score), "y": np.asarray(y), "amt": np.asarray(loan_amnt)})
     df = df.sort_values("score", ascending=False).reset_index(drop=True)
@@ -24,7 +24,7 @@ def cutoff_table(score, y, loan_amnt, approval_rates=(0.5, 0.6, 0.7, 0.8, 0.9, 1
     return pd.DataFrame(rows).round(3)
 
 
-## PSI: has the score distribution shifted between two populations?
+## the population stability index --> score shift from train to new applicants
 def psi(expected, actual, bins=10):
     edges = np.unique(np.quantile(expected, np.linspace(0, 1, bins + 1)))
     edges[0], edges[-1] = -np.inf, np.inf
